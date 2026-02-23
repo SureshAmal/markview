@@ -1,36 +1,83 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# MarkView
 
-## Getting Started
+A fast, beautiful, and lightweight desktop Markdown viewer built with Next.js, React, and Tauri.
 
-First, run the development server:
+## Features
 
+- **File and Folder Support:** Open individual Markdown files or entire directories.
+- **Drag and Drop:** Easily drag and drop files directly into the application window.
+- **Multiple Themes:** Choose from 7 built-in themes (Light, Dark, Ocean, Forest, Sunset, Purple, Midnight).
+- **Persistent Settings:** Your selected theme is saved and persists across app restarts.
+- **Theme Palette:** Quick theme switching using a command-palette style interface (Alt+T).
+- **Searchable Sidebar:** Quickly find specific files in your loaded directories (Ctrl+K).
+- **GitHub Flavored Markdown:** Full support for tables, strikethrough, task lists, and more.
+- **Raw HTML Support:** Renders embedded HTML safely.
+- **Command Line Integration:** Open files or folders directly from your terminal.
+
+## Keyboard Shortcuts
+
+- `Ctrl+K` / `Cmd+K`: Focus file search in the sidebar
+- `Alt+T`: Open theme selector palette
+- `Up/Down Arrows`: Navigate through theme palette
+- `Enter`: Select theme
+- `Esc`: Close theme palette
+
+## Installation & Development
+
+### Prerequisites
+
+- Node.js & Bun
+- Rust & Cargo
+- Tauri build dependencies for your OS
+
+### Setup
+
+1. Clone the repository
+2. Install dependencies:
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Running in Development
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+To run the application in development mode with hot-reloading:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+bun run tauri dev
+```
 
-## Learn More
+### Building for Production
 
-To learn more about Next.js, take a look at the following resources:
+To build the standalone desktop executable:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+bun run tauri build
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The compiled binary will be located in `src-tauri/target/release/markview`.
 
-## Deploy on Vercel
+## Usage via Command Line
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Once built, you can use the binary from your terminal to open files or folders directly:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+# Open a specific file
+./markview path/to/README.md
+
+# Open multiple files
+./markview file1.md file2.md
+
+# Open a directory (loads all Markdown files within)
+./markview .
+```
+
+## Architecture
+
+- **Frontend:** Next.js (App Router, Static Export), React, Tailwind CSS
+- **Markdown Parsing:** react-markdown, remark-gfm, rehype-raw
+- **Desktop Framework:** Tauri v2
+- **Backend:** Rust
+
+## License
+
+MIT
