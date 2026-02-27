@@ -1,0 +1,57 @@
+name: Bun Build + Discord Notify
+
+on:
+  push:
+    branches:
+      - main   # change if needed
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build project
+        run: bun run build
+
+      # SUCCESS MESSAGE
+      - name: Notify Discord Success
+        if: success()
+        run: |
+          curl -H "Content-Type: application/json" \
+          -X POST \
+          -d '{
+            "username": "Bun CI",
+            "embeds": [{
+              "title": "✅ Build Successful",
+              "description": "📦 Repo: ${{ github.repository }}\n🌿 Branch: ${{ github.ref_name }}\n👤 Author: ${{ github.actor }}\n📝 Commit: ${{ github.event.head_commit.message }}",
+              "color": 5763719
+            }]
+          }' \
+          ${{ secrets.DISCORD_WEBHOOK }}
+
+      # FAILURE MESSAGE
+      - name: Notify Discord Failure
+        if: failure()
+        run: |
+          curl -H "Content-Type: application/json" \
+          -X POST \
+          -d '{
+            "username": "Bun CI",
+            "embeds": [{
+              "title": "❌ Build Failed",
+              "description": "📦 Repo: ${{ github.repository }}\n🌿 Branch: ${{ github.ref_name }}\n👤 Author: ${{ github.actor }}",
+              "color": 15548997
+            }]
+          }' \
+          ${{ secrets.DISCORD_WEBHOOK }}

@@ -4,10 +4,14 @@ import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
+import rehypeSlug from 'rehype-slug';
 import { Mermaid } from 'mdx-mermaid/Mermaid';
 import { open } from '@tauri-apps/plugin-dialog';
+import { open as openUrl } from '@tauri-apps/plugin-shell';
 import { CopyToClipboard } from 'react-copy-to-clipboard';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, ChevronRight, ChevronDown, FileText, Folder } from 'lucide-react';
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { vscDarkPlus, prism } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
 function CodeBlock({ children, className, theme }: { children: React.ReactNode; className?: string; theme: Theme }) {
   const [copied, setCopied] = useState(false);
@@ -38,45 +42,58 @@ function CodeBlock({ children, className, theme }: { children: React.ReactNode; 
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const language = match ? match[1] : 'text';
+  const isDark = ['dark', 'ocean', 'forest', 'sunset', 'purple', 'midnight'].includes(theme);
+
   return (
-    <div style={{ position: 'relative' }} className="group">
-      <div 
-        className="opacity-0 group-hover:opacity-100 transition-opacity"
-        style={{ 
-          position: 'absolute', 
-          right: '0.5rem', 
-          top: '0.5rem',
-          opacity: 0,
-          transition: 'opacity 0.2s'
-        }}
-      >
+    <div style={{ 
+      position: 'relative', 
+      marginTop: '1rem', 
+      marginBottom: '1rem',
+      borderRadius: '0.5rem',
+      border: '1px solid var(--card-border)',
+      overflow: 'hidden',
+      background: 'var(--card-bg)'
+    }} className="group">
+      <div style={{ 
+        display: 'flex', 
+        justifyContent: 'space-between', 
+        alignItems: 'center', 
+        background: isDark ? 'rgba(0,0,0,0.2)' : 'rgba(0,0,0,0.05)',
+        padding: '0.5rem 1rem',
+        borderBottom: '1px solid var(--card-border)'
+      }}>
+        <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', fontFamily: 'monospace' }}>{language}</span>
         <CopyToClipboard text={text} onCopy={handleCopy}>
           <button 
             style={{ 
-              background: 'var(--card-bg)', 
-              border: '1px solid var(--card-border)', 
+              background: 'transparent', 
+              border: 'none', 
               color: 'var(--text-secondary)',
-              borderRadius: '0.375rem',
-              padding: '0.25rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              padding: '0.25rem',
+              borderRadius: '0.25rem',
             }}
             title="Copy code"
+            onMouseEnter={(e) => e.currentTarget.style.color = 'var(--foreground)'}
+            onMouseLeave={(e) => e.currentTarget.style.color = 'var(--text-secondary)'}
           >
-            {copied ? <Check size={16} className="text-green-500" /> : <Copy size={16} />}
+            {copied ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
           </button>
         </CopyToClipboard>
       </div>
-      <pre>
-        <code className={className}>
-          {children}
-        </code>
-      </pre>
-      <style>{`
-        div:hover > div { opacity: 1 !important; }
-      `}</style>
+      <div style={{ margin: 0, overflow: 'hidden' }}>
+        <SyntaxHighlighter
+          language={language}
+          style={isDark ? vscDarkPlus : prism}
+          customStyle={{ margin: 0, borderRadius: 0, padding: '1rem', background: 'transparent' }}
+        >
+          {text}
+        </SyntaxHighlighter>
+      </div>
     </div>
   );
 }
@@ -85,6 +102,148 @@ interface MarkdownFile {
   id: string;
   name: string;
   content: string;
+}
+
+function MarkdownLink({ href, children, files, setSelectedFile, currentFile }: { href?: string; children: React.ReactNode; files: MarkdownFile[]; setSelectedFile: (name: string) => void; currentFile: string }) {
+  const [showPreview, setShowPreview] = useState(false);
+  const [previewPos, setPreviewPos] = useState({ x: 0, y: 0 });
+
+  if (!href) return <a>{children}</a>;
+
+  const isExternal = href.startsWith('http://') || href.startsWith('https://');
+  let targetFile: MarkdownFile | undefined;
+
+  if (!isExternal) {
+    let targetPath = href.split('#')[0];
+    if (targetPath) {
+      if (targetPath.startsWith('./')) targetPath = targetPath.slice(2);
+      
+      const currentDirParts = currentFile.split('/').slice(0, -1);
+      const targetParts = targetPath.split('/');
+      
+      // Resolve ../
+      while (targetParts[0] === '..') {
+        targetParts.shift();
+        currentDirParts.pop();
+      }
+      
+      const resolvedPath = [...currentDirParts, ...targetParts].join('/');
+      
+      // First try exact match from root, then try the resolved path relative to current dir
+      targetFile = files.find(f => f.name === targetPath) || files.find(f => f.name === resolvedPath);
+    }
+  }
+
+  const handleClick = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (isExternal) {
+      try {
+        await openUrl(href);
+      } catch (err) {
+        console.error("Failed to open URL", err);
+      }
+    } else if (targetFile) {
+      setSelectedFile(targetFile.name);
+    } else if (href.startsWith('#')) {
+      const element = document.getElementById(href.slice(1));
+      if (element) {
+        element.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+  };
+
+  const handleMouseEnter = (e: React.MouseEvent) => {
+    if (isExternal || targetFile) {
+      const rect = (e.target as HTMLElement).getBoundingClientRect();
+      
+      let x = rect.left;
+      let y = rect.bottom + 5;
+      
+      const popupWidth = isExternal ? Math.min(href.length * 8 + 30, 600) : 400; // rough estimation for text width
+      const popupHeight = isExternal ? 40 : 300; // external preview is small now
+      
+      // Keep popup in bounds horizontally
+      if (x + popupWidth > window.innerWidth) {
+        x = window.innerWidth - popupWidth - 20;
+      }
+      
+      // Keep popup in bounds vertically
+      let isAbove = false;
+      if (y + popupHeight > window.innerHeight) {
+        y = rect.top - popupHeight - 5;
+        isAbove = true;
+        // If it goes off the top now, reset and let it fall off bottom instead of overlapping link
+        if (y < 0) {
+          y = rect.bottom + 5;
+          isAbove = false;
+        }
+      }
+      
+      setPreviewPos({ x, y });
+      setShowPreview(true);
+    }
+  };
+
+  return (
+    <span
+      onMouseEnter={() => setShowPreview(true)}
+      onMouseLeave={() => setShowPreview(false)}
+      style={{ position: 'relative', display: 'inline-block' }}
+    >
+      <a 
+        href={href} 
+        onClick={handleClick}
+        onMouseEnter={handleMouseEnter}
+        className="text-primary hover:text-primary-hover underline"
+      >
+        {children}
+      </a>
+      {showPreview && (isExternal || targetFile) && (
+        <div 
+          style={{
+           position: 'fixed',
+           left: previewPos.x,
+           top: previewPos.y,
+           width: isExternal ? 'auto' : '400px',
+           maxHeight: '300px',
+           overflow: 'hidden',
+           background: 'var(--card-bg)',
+           border: '1px solid var(--card-border)',
+           borderRadius: '0.5rem',
+           boxShadow: '0 8px 32px rgba(0,0,0,0.24)',
+           padding: isExternal ? '0.5rem 0.75rem' : '1rem',
+           zIndex: 9999,
+           pointerEvents: 'auto',
+           color: 'var(--foreground)'
+        }}>
+          {isExternal ? (
+            <div style={{ fontSize: '0.8125rem', color: 'var(--foreground)', wordBreak: 'break-all' }}>
+              {href}
+            </div>
+          ) : targetFile ? (
+            <>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '0.5rem', borderBottom: '1px solid var(--card-border)', paddingBottom: '0.25rem', fontWeight: 600 }}>
+                {targetFile.name}
+              </div>
+              <div className="markdown-content" style={{ fontSize: '0.8125rem', maxHeight: '250px', overflow: 'hidden', position: 'relative' }}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+                  {targetFile.content}
+                </ReactMarkdown>
+                <div style={{
+                  position: 'absolute',
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  height: '40px',
+                  background: 'linear-gradient(transparent, var(--card-bg))'
+                }} />
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
+    </span>
+  );
 }
 
 type Theme = 'light' | 'dark' | 'ocean' | 'forest' | 'sunset' | 'purple' | 'midnight';
@@ -178,14 +337,32 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [themeSearchQuery, setThemeSearchQuery] = useState('');
   const [showThemeModal, setShowThemeModal] = useState(false);
+  const [showFileSearchModal, setShowFileSearchModal] = useState(false);
   const [themeIndex, setThemeIndex] = useState(0);
+  const [fileSearchIndex, setFileSearchIndex] = useState(0);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const fileSearchInputRef = useRef<HTMLInputElement>(null);
   const themeInputRef = useRef<HTMLInputElement>(null);
+
+  const toggleFolder = useCallback((path: string) => {
+    setExpandedFolders(prev => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
 
   const filteredThemes = useMemo(() => {
     if (!themeSearchQuery) return themes;
     return themes.filter((t) => t.label.toLowerCase().includes(themeSearchQuery.toLowerCase()));
   }, [themeSearchQuery]);
+
+  const filteredFilesModal = useMemo(() => {
+    if (!searchQuery) return files;
+    return files.filter((f) => f.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  }, [files, searchQuery]);
 
   // Load saved theme on mount
   useEffect(() => {
@@ -204,7 +381,10 @@ export default function Home() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setShowFileSearchModal(true);
+        setSearchQuery('');
+        setFileSearchIndex(0);
+        setTimeout(() => fileSearchInputRef.current?.focus(), 50);
       }
       if (e.altKey && e.key === 't') {
         e.preventDefault();
@@ -228,14 +408,30 @@ export default function Home() {
           setShowThemeModal(false);
         }
       }
+      if (showFileSearchModal) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setFileSearchIndex(prev => (prev + 1) % filteredFilesModal.length);
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setFileSearchIndex(prev => (prev - 1 + filteredFilesModal.length) % filteredFilesModal.length);
+        }
+        if (e.key === 'Enter' && filteredFilesModal.length > 0) {
+          e.preventDefault();
+          setSelectedFile(filteredFilesModal[fileSearchIndex].name);
+          setShowFileSearchModal(false);
+        }
+      }
       if (e.key === 'Escape') {
         setShowThemeModal(false);
+        setShowFileSearchModal(false);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showThemeModal, themeIndex, theme, filteredThemes]);
+  }, [showThemeModal, themeIndex, theme, filteredThemes, showFileSearchModal, fileSearchIndex, filteredFilesModal, files]);
 
   const loadFileFromPath = useCallback(async (filePath: string) => {
     try {
@@ -428,6 +624,26 @@ export default function Home() {
 
   const selectedContent = files.find((f) => f.name === selectedFile)?.content || '';
 
+  const outline = useMemo(() => {
+    if (!selectedContent) return [];
+    let inCodeBlock = false;
+    const headers: { level: number; text: string; slug: string }[] = [];
+    selectedContent.split('\n').forEach((line: string) => {
+      if (line.trim().startsWith('```')) {
+        inCodeBlock = !inCodeBlock;
+      }
+      if (!inCodeBlock) {
+        const match = line.match(/^(#{1,6})\s+(.+)$/);
+        if (match) {
+          const text = match[2].trim().replace(/[*_~`]/g, '');
+          const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
+          headers.push({ level: match[1].length, text, slug });
+        }
+      }
+    });
+    return headers;
+  }, [selectedContent]);
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const items = e.dataTransfer.items;
@@ -539,7 +755,25 @@ export default function Home() {
               </Tooltip>
             </div>
 
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative', cursor: 'pointer' }} onClick={() => { setShowFileSearchModal(true); setTimeout(() => fileSearchInputRef.current?.focus(), 50); }}>
+              <div
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.5rem 0.5rem 2rem',
+                  borderRadius: '0.375rem',
+                  border: '1px solid var(--card-border)',
+                  background: 'var(--background)',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.875rem',
+                  boxSizing: 'border-box',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }}
+              >
+                <span>Search files...</span>
+                <span style={{ fontSize: '0.7rem', padding: '0.125rem 0.25rem', background: 'var(--code-bg)', borderRadius: '0.25rem' }}>Ctrl K</span>
+              </div>
               <svg 
                 width="14" 
                 height="14" 
@@ -559,23 +793,6 @@ export default function Home() {
                 <circle cx="11" cy="11" r="8" />
                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
-              <input
-                ref={searchInputRef}
-                type="text"
-                placeholder="Search files..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '0.5rem 0.5rem 0.5rem 2rem',
-                  borderRadius: '0.375rem',
-                  border: '1px solid var(--card-border)',
-                  background: 'var(--background)',
-                  color: 'var(--foreground)',
-                  fontSize: '0.875rem',
-                  boxSizing: 'border-box'
-                }}
-              />
             </div>
 
             <button
@@ -702,7 +919,139 @@ export default function Home() {
             </div>
           )}
         </main>
+        {outline.length > 0 && (
+          <aside style={{
+            width: '240px',
+            background: 'var(--card-bg)',
+            borderLeft: '1px solid var(--card-border)',
+            display: 'flex',
+            flexDirection: 'column',
+            flexShrink: 0
+          }}>
+            <div style={{ padding: '0.75rem', borderBottom: '1px solid var(--card-border)' }}>
+              <h2 style={{ fontSize: '0.75rem', fontWeight: 600, margin: 0, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Outline
+              </h2>
+            </div>
+            <div style={{ padding: '0.75rem', overflow: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+              {outline.map((h, i) => (
+                <a
+                  key={i}
+                  href={`#${h.slug}`}
+                  style={{
+                    display: 'block',
+                    paddingLeft: `${(h.level - 1) * 0.75}rem`,
+                    fontSize: '0.8125rem',
+                    color: 'var(--text-secondary)',
+                    textDecoration: 'none',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    lineHeight: '1.4'
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--primary)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-secondary)'; }}
+                >
+                  {h.text}
+                </a>
+              ))}
+            </div>
+          </aside>
+        )}
       </div>
+
+      <CommandPalette isOpen={showFileSearchModal} onClose={() => setShowFileSearchModal(false)}>
+        <div
+          style={{
+            background: 'var(--card-bg)',
+            border: '1px solid var(--card-border)',
+            borderRadius: '0.75rem',
+            padding: '0.5rem',
+            minWidth: '400px',
+            maxWidth: '600px',
+            boxShadow: '0 8px 32px rgba(0,0,0,0.24)',
+          }}
+        >
+          <div style={{ padding: '0.5rem 0.75rem', borderBottom: '1px solid var(--card-border)', marginBottom: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <div style={{ position: 'relative' }}>
+              <svg 
+                width="16" 
+                height="16" 
+                viewBox="0 0 24 24" 
+                fill="none" 
+                stroke="currentColor" 
+                strokeWidth="2"
+                style={{ 
+                  position: 'absolute', 
+                  left: '0.5rem', 
+                  top: '50%', 
+                  transform: 'translateY(-50%)',
+                  color: 'var(--text-secondary)',
+                  pointerEvents: 'none'
+                }}
+              >
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                ref={fileSearchInputRef}
+                type="text"
+                placeholder="Search files..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setFileSearchIndex(0);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.5rem 0.5rem 2rem',
+                  borderRadius: '0.375rem',
+                  border: '1px solid var(--card-border)',
+                  background: 'var(--background)',
+                  color: 'var(--foreground)',
+                  fontSize: '0.875rem',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+          </div>
+          <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+            {filteredFilesModal.map((file, idx) => (
+              <button
+                key={file.id}
+                onClick={() => {
+                  setSelectedFile(file.name);
+                  setShowFileSearchModal(false);
+                }}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  padding: '0.5rem 0.75rem',
+                  border: 'none',
+                  borderRadius: '0.375rem',
+                  cursor: 'pointer',
+                  background: idx === fileSearchIndex ? 'var(--primary)' : 'transparent',
+                  color: idx === fileSearchIndex ? 'var(--background)' : 'var(--foreground)',
+                  fontSize: '0.875rem',
+                  textAlign: 'left'
+                }}
+              >
+                <FileText size={16} style={{ opacity: 0.7, flexShrink: 0 }} />
+                <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {file.name}
+                </div>
+              </button>
+            ))}
+            {filteredFilesModal.length === 0 && (
+              <div style={{ padding: '1rem', color: 'var(--text-secondary)', textAlign: 'center', fontSize: '0.875rem' }}>
+                No files found
+              </div>
+            )}
+          </div>
+        </div>
+      </CommandPalette>
 
       <CommandPalette isOpen={showThemeModal} onClose={() => setShowThemeModal(false)}>
         <div
