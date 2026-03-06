@@ -1,25 +1,24 @@
 'use client';
 
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSlug from 'rehype-slug';
 import { Mermaid } from 'mdx-mermaid/Mermaid';
 import { open } from '@tauri-apps/plugin-dialog';
-import { open as openUrl } from '@tauri-apps/plugin-shell';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { CopyToClipboard } from 'react-copy-to-clipboard';
 import { Check, Copy, ChevronRight, ChevronDown, FileText, Folder } from 'lucide-react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus, prism } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
-function CodeBlock({ children, className, theme }: { children: React.ReactNode; className?: string; theme: Theme }) {
+const CodeBlock = React.memo(function CodeBlock({ children, className, theme }: { children: React.ReactNode; className?: string; theme: Theme }) {
   const [copied, setCopied] = useState(false);
   const text = String(children).replace(/\n$/, '');
   const match = /language-(\w+)/.exec(className || '');
 
   if (match && match[1] === 'mermaid') {
-    // Map our app themes to mermaid themes
     const isDark = ['dark', 'ocean', 'forest', 'sunset', 'purple', 'midnight'].includes(theme);
     return (
       <div className={isDark ? "mermaid-dark" : "mermaid-light"}>
@@ -96,7 +95,7 @@ function CodeBlock({ children, className, theme }: { children: React.ReactNode; 
       </div>
     </div>
   );
-}
+});
 
 interface MarkdownFile {
   id: string;
@@ -104,13 +103,14 @@ interface MarkdownFile {
   content: string;
 }
 
-function MarkdownLink({ href, children, files, setSelectedFile, currentFile }: { href?: string; children: React.ReactNode; files: MarkdownFile[]; setSelectedFile: (name: string) => void; currentFile: string }) {
+function MarkdownLink({ href, children, files, setSelectedFile, currentFile, ...props }: { href?: string; children?: React.ReactNode; files: MarkdownFile[]; setSelectedFile: (name: string) => void; currentFile: string; [key: string]: unknown }) {
   const [showPreview, setShowPreview] = useState(false);
   const [previewPos, setPreviewPos] = useState({ x: 0, y: 0 });
+  const containerRef = useRef<HTMLSpanElement>(null);
 
   if (!href) return <a>{children}</a>;
 
-  const isExternal = href.startsWith('http://') || href.startsWith('https://');
+  const isExternal = href.startsWith('http://') || href.startsWith('https://') || href.startsWith('www.');
   let targetFile: MarkdownFile | undefined;
 
   if (!isExternal) {
@@ -121,7 +121,6 @@ function MarkdownLink({ href, children, files, setSelectedFile, currentFile }: {
       const currentDirParts = currentFile.split('/').slice(0, -1);
       const targetParts = targetPath.split('/');
       
-      // Resolve ../
       while (targetParts[0] === '..') {
         targetParts.shift();
         currentDirParts.pop();
@@ -129,7 +128,6 @@ function MarkdownLink({ href, children, files, setSelectedFile, currentFile }: {
       
       const resolvedPath = [...currentDirParts, ...targetParts].join('/');
       
-      // First try exact match from root, then try the resolved path relative to current dir
       targetFile = files.find(f => f.name === targetPath) || files.find(f => f.name === resolvedPath);
     }
   }
@@ -152,30 +150,27 @@ function MarkdownLink({ href, children, files, setSelectedFile, currentFile }: {
     }
   };
 
-  const handleMouseEnter = (e: React.MouseEvent) => {
+  const linkRef = useRef<HTMLAnchorElement>(null);
+
+  const handleMouseEnter = () => {
     if (isExternal || targetFile) {
-      const rect = (e.target as HTMLElement).getBoundingClientRect();
+      const rect = linkRef.current?.getBoundingClientRect();
+      if (!rect) return;
       
       let x = rect.left;
       let y = rect.bottom + 5;
       
-      const popupWidth = isExternal ? Math.min(href.length * 8 + 30, 600) : 400; // rough estimation for text width
-      const popupHeight = isExternal ? 40 : 300; // external preview is small now
+      const popupWidth = isExternal ? Math.min(href.length * 8 + 30, 600) : 400;
+      const popupHeight = isExternal ? 40 : 300;
       
-      // Keep popup in bounds horizontally
       if (x + popupWidth > window.innerWidth) {
         x = window.innerWidth - popupWidth - 20;
       }
       
-      // Keep popup in bounds vertically
-      let isAbove = false;
       if (y + popupHeight > window.innerHeight) {
         y = rect.top - popupHeight - 5;
-        isAbove = true;
-        // If it goes off the top now, reset and let it fall off bottom instead of overlapping link
         if (y < 0) {
           y = rect.bottom + 5;
-          isAbove = false;
         }
       }
       
@@ -184,16 +179,24 @@ function MarkdownLink({ href, children, files, setSelectedFile, currentFile }: {
     }
   };
 
+  const handleMouseLeave = (e: React.MouseEvent) => {
+    const related = e.relatedTarget;
+    if (containerRef.current && !containerRef.current.contains(related as Node)) {
+      setShowPreview(false);
+    }
+  };
+
   return (
     <span
-      onMouseEnter={() => setShowPreview(true)}
-      onMouseLeave={() => setShowPreview(false)}
+      ref={containerRef}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       style={{ position: 'relative', display: 'inline-block' }}
     >
       <a 
+        ref={linkRef}
         href={href} 
         onClick={handleClick}
-        onMouseEnter={handleMouseEnter}
         className="text-primary hover:text-primary-hover underline"
       >
         {children}
@@ -755,25 +758,26 @@ export default function Home() {
               </Tooltip>
             </div>
 
-            <div style={{ position: 'relative', cursor: 'pointer' }} onClick={() => { setShowFileSearchModal(true); setTimeout(() => fileSearchInputRef.current?.focus(), 50); }}>
-              <div
-                style={{
-                  width: '100%',
-                  padding: '0.5rem 0.5rem 0.5rem 2rem',
-                  borderRadius: '0.375rem',
-                  border: '1px solid var(--card-border)',
-                  background: 'var(--background)',
-                  color: 'var(--text-secondary)',
-                  fontSize: '0.875rem',
-                  boxSizing: 'border-box',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between'
-                }}
-              >
-                <span>Search files...</span>
-                <span style={{ fontSize: '0.7rem', padding: '0.125rem 0.25rem', background: 'var(--code-bg)', borderRadius: '0.25rem' }}>Ctrl K</span>
-              </div>
+            <button
+              onClick={() => { setShowFileSearchModal(true); setTimeout(() => fileSearchInputRef.current?.focus(), 50); }}
+              style={{
+                width: '100%',
+                padding: '0.5rem 0.5rem 0.5rem 2rem',
+                borderRadius: '0.375rem',
+                border: '1px solid var(--card-border)',
+                background: 'var(--background)',
+                color: 'var(--text-secondary)',
+                fontSize: '0.875rem',
+                boxSizing: 'border-box',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                cursor: 'pointer',
+                textAlign: 'left'
+              }}
+            >
+              <span>Search files...</span>
+              <span style={{ fontSize: '0.7rem', padding: '0.125rem 0.25rem', background: 'var(--code-bg)', borderRadius: '0.25rem' }}>Ctrl K</span>
               <svg 
                 width="14" 
                 height="14" 
@@ -784,8 +788,6 @@ export default function Home() {
                 style={{ 
                   position: 'absolute', 
                   left: '0.5rem', 
-                  top: '50%', 
-                  transform: 'translateY(-50%)',
                   color: 'var(--text-secondary)',
                   pointerEvents: 'none'
                 }}
@@ -793,7 +795,7 @@ export default function Home() {
                 <circle cx="11" cy="11" r="8" />
                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
-            </div>
+            </button>
 
             <button
               onClick={() => setShowThemeModal(true)}
@@ -837,30 +839,20 @@ export default function Home() {
                 </h2>
               </div>
               <ul style={{ listStyle: 'none', margin: 0, padding: '0 0.5rem 0.5rem', overflow: 'auto', flex: 1 }}>
-                {filteredFiles.map((file) => (
-                  <li key={file.id}>
-                    <button
-                      onClick={() => setSelectedFile(file.name)}
-                      style={{
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '0.5rem 0.625rem',
-                        border: 'none',
-                        borderRadius: '0.25rem',
-                        cursor: 'pointer',
-                        fontSize: '0.8125rem',
-                        background: selectedFile === file.name ? 'var(--primary)' : 'transparent',
-                        color: selectedFile === file.name ? 'var(--background)' : 'var(--foreground)',
-                        transition: 'background 0.15s',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {file.name}
-                    </button>
-                  </li>
-                ))}
+                {(() => {
+                  const tree = buildFileTree(filteredFiles);
+                  return tree.map((item) => (
+                    <TreeItem
+                      key={item.name}
+                      item={item}
+                      level={0}
+                      selectedFile={selectedFile}
+                      expandedFolders={expandedFolders}
+                      onToggle={toggleFolder}
+                      onSelect={setSelectedFile}
+                    />
+                  ));
+                })()}
                 {filteredFiles.length === 0 && (
                   <li style={{ padding: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.8125rem', textAlign: 'center' }}>
                     No matching files
@@ -873,17 +865,20 @@ export default function Home() {
 
         <main style={{ flex: 1, overflow: 'auto', padding: '1.5rem 2rem' }}>
           {selectedContent ? (
-            <article className="markdown-content" style={{ maxWidth: '800px', margin: '0 auto' }}>
+            <article key={selectedFile} className="markdown-content" style={{ maxWidth: '800px', margin: '0 auto', animation: 'fadeIn 0.2s ease-out' }}>
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeRaw]}
+                rehypePlugins={[rehypeRaw, rehypeSlug]}
                 components={{
                   code(props) {
                     const { children, className, node, ...rest } = props;
                     return <CodeBlock theme={theme} className={className} {...rest}>{children}</CodeBlock>;
                   },
                   pre(props) {
-                    return <>{props.children}</>; // remove the <pre> wrapper as it's added inside CodeBlock
+                    return <>{props.children}</>;
+                  },
+                  a(props) {
+                    return <MarkdownLink {...props} files={files} setSelectedFile={setSelectedFile} currentFile={selectedFile} />;
                   }
                 }}
               >
@@ -938,6 +933,13 @@ export default function Home() {
                 <a
                   key={i}
                   href={`#${h.slug}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    const element = document.getElementById(h.slug);
+                    if (element) {
+                      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }}
                   style={{
                     display: 'block',
                     paddingLeft: `${(h.level - 1) * 0.75}rem`,
@@ -947,7 +949,8 @@ export default function Home() {
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
-                    lineHeight: '1.4'
+                    lineHeight: '1.4',
+                    cursor: 'pointer'
                   }}
                   onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--primary)'; }}
                   onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-secondary)'; }}
